@@ -52,3 +52,38 @@ class PreflightTest(unittest.TestCase):
         result = audit([pair("no"), pair("yes")], "sft", index)
         self.assertEqual(result["examples"], [
             {"line": 2, "issue": "split_overlap", "reference_line": 1}])
+
+
+class DiskModeTest(unittest.TestCase):
+    def test_index_parity_for_mixed_rows(self):
+        import sqlite3
+        from contextlib import closing
+        from check_samples import make_indexes
+
+        rows = ['{"text":" A "}', '{"text":"Ａ"}', '[]', '{"text":"B"}', '{"text":"C"}']
+        train = ['{"text":"B"}', '{"text":"B"}']
+        expected = audit(rows, "pretrain", reference_index(train, "pretrain"))
+        with closing(sqlite3.connect("")) as db:
+            ref, seen = make_indexes(db)
+            reference_index(train, "pretrain", ref)
+            self.assertEqual(audit(rows, "pretrain", ref, seen), expected)
+            self.assertEqual(len(ref), 1)
+            self.assertEqual(len(seen), 2)
+            self.assertEqual(db.execute("SELECT min(length(digest)) FROM samples").fetchone(), (32,))
+
+    def test_command_line_mode_exits_and_report_limit(self):
+        import subprocess
+        import sys
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp) / "rows.jsonl"
+            data.write_text('{"text":"repeat"}\n' * 55, encoding="utf-8")
+            cmd = [sys.executable, str(Path(__file__).with_name("check_samples.py")),
+                   "pretrain", str(data), "--disk-index"]
+            run = subprocess.run(cmd, capture_output=True)
+            self.assertEqual(run.returncode, 1)
+            result = json.loads(run.stdout)
+            self.assertEqual(result["issues"], {"duplicate": 54})
+            self.assertEqual(len(result["examples"]), 50)
