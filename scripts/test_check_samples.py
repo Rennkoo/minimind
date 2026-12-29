@@ -1,7 +1,7 @@
 import json
 import unittest
 
-from check_samples import audit
+from check_samples import audit, reference_index
 
 
 class PreflightTest(unittest.TestCase):
@@ -29,3 +29,26 @@ class PreflightTest(unittest.TestCase):
 
     def test_empty(self):
         self.assertEqual(audit([], "sft")["issues"], {"empty_file": 1})
+
+    def test_split_overlap_retains_first_reference_line(self):
+        index = reference_index(['{"text":"Ａ  B"}', '{"text":"A B"}'], "pretrain")
+        result = audit(['{"text":"A B"}', '{"text":"other"}'], "pretrain", index)
+        self.assertEqual(result["issues"], {"split_overlap": 1})
+        self.assertEqual(result["examples"][0]["reference_line"], 1)
+        self.assertEqual(result["unique_valid"], 1)
+        self.assertNotIn("A B", str(result))
+
+    def test_reference_cannot_silently_skip_corruption(self):
+        for rows in [[], ["{"], ['{"text":""}']]:
+            with self.assertRaises(ValueError):
+                reference_index(rows, "pretrain")
+
+    def test_sft_checks_entire_turn_sequence(self):
+        def pair(answer):
+            return json.dumps({"conversations": [
+                {"role": "user", "content": "question"},
+                {"role": "assistant", "content": answer}]})
+        index = reference_index([pair("yes")], "sft")
+        result = audit([pair("no"), pair("yes")], "sft", index)
+        self.assertEqual(result["examples"], [
+            {"line": 2, "issue": "split_overlap", "reference_line": 1}])
