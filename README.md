@@ -1,3 +1,23 @@
+# MiniMind · 本地训练与数据预检
+
+基于 [jingyaogong/minimind](https://github.com/jingyaogong/minimind) 的个人实践仓库。模型、训练框架和下方原项目的训练成本数据来自上游。本仓库的扩展聚焦在本地环境、最小演示和训练前的数据检查。
+
+**不用下载模型也能先验证数据。** 在仓库根目录使用 Python 3.10+ 运行以下命令，无需安装 PyTorch。
+
+```bash
+python scripts/check_samples.py pretrain dataset/pretrain_demo.jsonl
+python scripts/check_samples.py sft dataset/sft_demo.jsonl
+python -m unittest discover -s scripts -p "test_check_samples.py"
+```
+
+仓库样例分别有 3 条预训练文本和 2 条对话。正常情况下 `unique_valid` 分别为 3 和 2，`issues` 为空。替换成自己的文件后，先看报告中的行号，再检查空内容、规范化重复和缺失回复。
+
+[检查脚本](scripts/check_samples.py) 逐行读取 UTF-8 JSONL，保留去重索引，内存随唯一内容增长。最多展示前 50 个异常位置，不输出原文，不修改数据。有异常时退出码非零。对话模式支持可选的首条 system 消息和交替的 user / assistant 消息，工具调用样本需另行检查。格式合格不代表内容质量合格。
+
+[本地安装](docs/local-setup.md) · [训练与推理](docs/user-guide.md) · [上游数据说明](dataset/dataset.md) · [许可证](LICENSE)
+
+---
+
 <div align="center">
 
 ![logo](./images/logo.png)
