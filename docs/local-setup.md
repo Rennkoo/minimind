@@ -58,3 +58,17 @@ Linux 或 WSL2 将 `.venv\Scripts\python.exe` 替换为 `.venv/bin/python`，并
 git status --short --ignored
 git diff --check
 ```
+
+## 训练前检查数据集交叉重复
+
+使用 Python 标准库即可检查。第一个文件为待检集，--against 后面为训练集。可用以下命令故意让两个路径相同，确认能识别重复。
+
+```bash
+python scripts/check_samples.py sft dataset/sft_demo.jsonl --against dataset/sft_demo.jsonl
+```
+
+仓库自带两条对话。这个反例预期报告 2 条 split_overlap 并返回 1。实际使用时替换第一个文件为验证集。纯文本用 pretrain 模式。
+
+- 规范化 Unicode 和空白后逐条精确匹配。对话会比较完整的角色与内容序列。同问题、不同答案不会触发该规则。
+- line 是待检集行号，reference_line 指向训练集中首次出现的位置。交叉重复优先于文件内重复，同一行只计一次。
+- 退出码 0 表示通过，1 表示待检集有问题，2 表示参数、读取或参考集错误。脚本不会自动删除样本，无法判断语义近似或改写泄漏。两个索引均常驻内存，大文件请先评估内存。
