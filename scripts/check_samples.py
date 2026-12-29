@@ -135,9 +135,18 @@ def audit(lines, mode, reference=None, seen=None):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""Examples from the repository root
+  python scripts/check_samples.py pretrain dataset/pretrain_demo.jsonl
+  python scripts/check_samples.py sft valid.jsonl --against train.jsonl --disk-index
+
+For small files open scripts/review_samples.html locally.
+Exit 0 passes, 1 indicates findings, 2 indicates an input or usage error.""",
+    )
     parser.add_argument("mode", choices=["pretrain", "sft"])
-    parser.add_argument("file")
+    parser.add_argument("file", help="UTF-8 JSONL file to check.")
     parser.add_argument("--against", metavar="TRAIN.jsonl",
                         help="Flag normalized exact matches against a training split. "
                              "Overlap takes priority over within-file duplicates.")
