@@ -1,0 +1,162 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MiniMind · 训练数据预检</title><style>:root{--ink:#17283e;--muted:#52647c;--line:#dde5ed;--paper:#fff;--accent:#075f58;--tint:#ddf6ee;--ground:#f3f6f9;color-scheme:light}
+body{background:var(--ground);color:var(--ink);font:15px/1.65 system-ui,"PingFang SC","Microsoft Yahei",sans-serif;font-variant-numeric:tabular-nums}
+*{box-sizing:border-box}button,select,input,textarea{font:inherit;accent-color:var(--accent)}
+button:not(:disabled),select,summary{cursor:pointer}button:disabled{opacity:.5;cursor:not-allowed}
+button:hover:not(:disabled){filter:brightness(.95)}button,input,select{min-height:38px}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible,textarea:focus-visible{outline:3px solid #289e91;outline-offset:2px}
+[hidden]{display:none!important}
+#snack{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#112840;color:#fff;border:1px solid #ffffff40;padding:10px 17px;border-radius:10px;box-shadow:0 4px 12px #10213923;z-index:1000;max-width:90%;width:max-content;pointer-events:none}
+#snack:empty{display:none}body.drop::before{content:'松开文件以导入';background:#123549eb;color:white;font-size:25px;font-weight:bold;display:grid;place-items:center;position:fixed;inset:8px;border:3px dashed #87efdb;border-radius:20px;z-index:999;pointer-events:none}
+.btn,.btns button,.box button{background:white;border:1px solid #ccd7e2;padding:7px 14px;border-radius:9px;font-size:14px;font-weight:600;color:var(--ink);margin:0}
+.btns,.bar{display:flex;gap:9px;align-items:center;flex-wrap:wrap}
+.btns .primary,.box .primary,button.primary{background:var(--accent);color:white;border:1px solid var(--accent)}
+.box{padding:20px;border:1px solid var(--line);border-radius:16px;background:white}
+.box h2{font-size:17px;margin:0 0 10px}.meta{color:var(--muted);font-size:13px}
+@media(max-width:600px){.box{padding:14px}button:not(:disabled),select{min-height:41px}}
+
+body{max-width:1180px;padding:28px 3.5%;margin:auto}
+h1{font-size:clamp(25px,3vw,32px);letter-spacing:-.5px;margin:0 0 6px}#desc{margin:0 0 20px;color:var(--muted)}
+#format{font-weight:bold;font-size:15px;padding:6px 11px;border:1px solid #c9d6de;border-radius:9px;background:white;color:var(--ink)}
+#grid{display:grid;grid-template-columns:1.4fr 1fr;gap:16px;margin:17px 0;align-items:start}#grid>*{min-width:0}
+textarea{display:block;width:100%;background:#f4f7fa;border:1px solid #d7e0eb;border-radius:10px;font:14px/1.85 ui-monospace,monospace;color:#20374c;margin:13px 0 6px;padding:14px;resize:vertical;min-height:110px;overflow-wrap:anywhere}
+#input{height:275px}#train{height:124px}#sum{font-size:19px;margin-bottom:14px;display:block}
+#out{max-height:46vh;overflow:auto;margin-bottom:13px}#out button{display:block;width:100%;text-align:left;padding:11px;border:1px solid #efdac7;color:#874217;margin:6px 0;background:#fff7ef;font-weight:500;overflow-wrap:anywhere}
+#out button:hover{background:#ffe8d4}#out button span{display:block;font-size:12px;font-weight:bold}
+#sum.good{color:#02634d}#sum.error{color:#a34026}#cap{margin-left:auto}
+summary{color:var(--accent);margin-top:12px}input[type=file]{display:none}
+@media(max-width:800px){#grid{grid-template-columns:1fr}#input{height:200px}body{padding:18px 12px}.btns button{font-size:13px;padding:6px 9px}}
+</style>
+<h1>MiniMind · 训练数据预检</h1><p id="desc"></p>
+<div class="btns"><select id="format" aria-label="训练格式"><option value="auto">自动识别</option><option value="pretrain">仅预训练文本</option><option value="sft">仅对话 SFT</option></select><button id="sample">问题样例</button><button id="clean">修正样例</button><button id="undo" disabled>撤销替换</button></div>
+<div id="grid"><section class="box">
+<div class="bar"><b>输入内容</b><span id="cap" class="meta"></span><button id="pick">导入文件</button><input type=file id="upload"></div>
+<textarea id="input" spellcheck=false aria-label="待检内容"></textarea>
+<div id="source" style="overflow-wrap:anywhere" class="meta"></div>
+<details id="reference"><summary>对照训练集，检查跨文件重复</summary><small>仅比较规范化后的完整文本或对话。留空时只检查当前输入。</small>
+<textarea id="train" aria-label="训练集" placeholder="粘贴训练集 JSONL 或点击导入"></textarea><button id="loadTrain">导入训练集</button><input type=file accept=".jsonl,.txt" id="trainFile"></details>
+<div class="bar" style="margin-top:18px"><button id="run" class="primary">检查样本</button><button id="draft">保存正文</button><small class="meta">Ctrl / ⌘ + Enter</small></div>
+</section><section class="box"><b id="sum" role=status></b><div id="out"></div><div class="btns"><button id="save" disabled>导出报告</button></div></section></div>
+<p class="meta">文件仅在此页面内处理。每份最多 1 MiB、10,000 条。点击问题定位到原文，报告仅含位置与检查结果。「保存正文」会另存当前输入的完整文本。</p>
+<script>
+// All files stay in browser memory. Only an explicit download writes to disk.
+function toast(text){
+ let s=document.getElementById('snack')
+ if(!s){s=document.createElement('div');s.id='snack';s.role='status';document.body.append(s)}
+ s.textContent=text;clearTimeout(s.timer);s.timer=setTimeout(()=>s.textContent='',3200)
+}
+function downloadBlob(name,body,mime='application/json'){
+ let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([body],{type:mime}));a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),15000)
+}
+document.addEventListener('click',e=>{if(e.target.tagName==='A'&&e.target.download)toast('已请求下载 '+e.target.download)},true)
+function fileDrop(fn){
+ document.addEventListener('dragover',e=>{if(e.dataTransfer.types.includes('Files')){e.preventDefault();document.body.classList.add('drop')}})
+ document.addEventListener('dragleave',e=>{if(!e.relatedTarget)document.body.classList.remove('drop')})
+ document.addEventListener('drop',e=>{e.preventDefault();document.body.classList.remove('drop');let list=e.dataTransfer.files;if(list.length!==1)return toast('每次请拖入一个文件');fn(list[0])})
+}
+const $=id=>document.getElementById(id)
+let report=null,revision=0,undo=null,locs=[]
+const example=ok=>[{text:'长易位后，白车来到 d1。'},...(ok?[]:[{text:'  长易位后，白车来到 d1。 '}]),{conversations:[...(ok?[{role:'user',content:'为什么弃后？'}]:[]),{role:'assistant',content:'引开 d7 的黑马。'}]},{text:ok?'车进 d8 将死。':''}].map(o=>JSON.stringify(o)).join('\n')
+function reset(){
+ revision++;report=null;$('out').replaceChildren();$('sum').className='';$('sum').textContent='等待检查'
+ $('save').disabled=true
+ $('cap').textContent=(new Blob([$('input').value]).size/1024).toFixed(1)+' KiB'
+}
+function values(){return {format:$('format').value,raw:$('input').value,train:$('train').value,source:$('source').textContent}}
+function load(state){
+ $('source').textContent=state.source||'在文本框中编辑，或拖入文件'
+ $('train').value=state.train||'';$('input').value=state.raw
+ $('format').value=state.format||'auto';$('reference').open=!!state.train
+ $('upload').accept='.txt,.jsonl'
+ $('desc').textContent='导入 JSONL，检查重复文本、空内容和对话顺序。支持 text 或简单的 conversations 格式。'
+ reset()
+}
+function replace(state){undo=values();$('undo').disabled=false;load(state)}
+$('undo').onclick=()=>{if(undo){load(undo);undo=null;$('undo').disabled=true;toast('已恢复上一次内容')}}
+$('sample').onclick=()=>replace({raw:example(false)})
+$('clean').onclick=()=>replace({raw:example(true)})
+$('format').onchange=$('input').oninput=$('train').oninput=reset
+function validateSize(t){if(!t.trim())throw Error('内容为空');if(new Blob([t]).size>1048576)throw Error('文件超过 1 MiB')}
+async function take(file,train=false){
+ if(!file)return
+ let seq=++revision
+ try{
+  if(file.size>1048576)throw Error('文件超过 1 MiB')
+  let raw=new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer()).replace(/\r\n?/g,'\n')
+  if(seq!==revision)return
+  validateSize(raw)
+  if(train){indexRows(raw);replace({...values(),train:raw})}
+  else{if(!jsonLines(raw).some(line=>{try{return !!JSON.parse(line)}catch{return false}}))throw Error('未找到可解析的 JSON 行');replace({...values(),raw,source:file.name})}
+  run()
+ }catch(e){if(seq===revision)toast((e instanceof TypeError?'请使用 UTF-8 编码':e.message)+'，已保留原输入')}
+}
+for(let [id,pick] of [['upload','pick'],['trainFile','loadTrain']]){
+ $(pick).onclick=()=>$(id).click()
+ $(id).onchange=e=>{take(e.target.files[0],id==='trainFile');e.target.value=''}
+}
+fileDrop(f=>take(f))
+function jsonLines(raw){const a=raw.replace(/\n$/,'').split('\n');if(a.length>10000)throw Error('超过 10,000 行');return a}
+function record(s){
+ let v;try{v=JSON.parse(s)}catch{throw Error('JSON 语法错误')}
+ let parts=[],a=v?.conversations
+ if($('format').value!=='sft'&&typeof v?.text==='string'&&v.text.trim())parts=[['text',v.text]]
+ else if($('format').value!=='pretrain'&&Array.isArray(a)){
+  let k=Number(a[0]?.role==='system')
+  if(a.length-k<2||(a.length-k)%2)throw Error('缺少用户提问或助手回复')
+  a.forEach((x,j)=>{
+   if(x?.role==='tool'||[x?.tools,x?.tool_calls].some(t=>Array.isArray(t)?t.length:!!t))throw Error('暂不支持工具调用数据')
+   if(x?.role!==(j<k?'system':(j-k)%2?'assistant':'user')||typeof x?.content!=='string'||!x.content.trim())throw Error('对话顺序错误或内容为空')
+   parts.push([x.role,x.content])
+  })
+ }else throw Error(({sft:'缺少有效对话',pretrain:'缺少有效文本'})[$('format').value]||'缺少有效文本或对话')
+ return JSON.stringify(parts.map(([r,t])=>[r,t.normalize('NFKC').trim().replace(/\s+/g,' ')]))
+}
+function indexRows(raw){
+ let ref=new Map();if(!raw.trim())return ref
+ validateSize(raw)
+ jsonLines(raw).forEach((l,i)=>{try{let key=record(l);if(!ref.has(key))ref.set(key,i+1)}catch(e){throw Error('训练集第 '+(i+1)+' 行 · '+e.message)}});return ref
+}
+$('draft').onclick=()=>{
+ const value=$('input').value
+ if(!value.trim())return toast('当前没有可保存的正文')
+ const ext='jsonl'
+ downloadBlob('draft.'+ext,value,'text/plain;charset=utf-8')
+}
+function run(){
+ reset();let s=$('input').value,issues=[],count=0
+ try{
+  validateSize(s);locs=[]
+  {
+   let seen=new Map(),ref=indexRows($('train').value),pos=0
+   jsonLines(s).forEach((l,i)=>{
+    count++;locs.push([pos,pos+l.length]);pos+=l.length+1
+    try{let k=record(l)
+     if(ref.has(k))throw Error('与训练集第 '+ref.get(k)+' 行重复')
+     if(seen.has(k))throw Error('与本文件第 '+seen.get(k)+' 行重复')
+     seen.set(k,i+1)
+    }catch(e){issues.push({row:i+1,reason:e.message})}
+   })
+  }
+  report={mode:'dataset',format:$('format').value,count,issues}
+  $('sum').textContent=count+' 条记录　/　'+issues.length+' 项提示';$('sum').className=issues.length?'error':'good'
+  if(!issues.length)$('out').textContent='当前规则未发现异常，可导出结果。'
+  let i=0
+  function more(){
+   const stop=Math.min(i+80,issues.length)
+   for(;i<stop;i++){
+    const it=issues[i],btn=document.createElement('button');btn.textContent=it.reason
+    const tag=document.createElement('span');tag.textContent='第 '+it.row+' 行'+'　↗'
+    btn.prepend(tag);btn.onclick=()=>{let a=$('input'),[from,to]=locs[it.row-1];a.focus();a.setSelectionRange(from,to);a.scrollTop=Math.max(0,(s.slice(0,from).split('\n').length-3)*26)}
+    $('out').append(btn)
+   }
+   if(i<issues.length){let btn=document.createElement('button');btn.textContent='加载更多';btn.onclick=()=>{btn.remove();more()};$('out').append(btn)}
+  }
+  more();$('save').disabled=false
+ }catch(e){$('sum').className='error';$('sum').textContent=e.message}
+}
+$('save').onclick=()=>downloadBlob('review.json',JSON.stringify(report,null,2))
+$('run').onclick=run
+document.addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();run()}})
+load({raw:example(false)})
+run()
+</script></html>
