@@ -1,6 +1,9 @@
 """Read-only preflight for plain text and simple conversational JSONL."""
 import argparse
+import hashlib
 import json
+import sqlite3
+from contextlib import closing, nullcontext
 import sys
 import unicodedata
 from collections import Counter
@@ -40,9 +43,57 @@ def key(row, mode):
     return tuple(result)
 
 
-def reference_index(lines, mode):
+class DiskIndex:
+    """Bound SQLite's page cache and store only digests and first line numbers."""
+
+    def __init__(self, db, split):
+        self.db = db
+        self.split = split
+        self.size = 0
+
+    def setdefault(self, item, line):
+        digest = fingerprint(item)
+        cursor = self.db.execute(
+            "INSERT INTO samples VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+            (self.split, digest, line),
+        )
+        if cursor.rowcount:
+            self.size += 1
+            return line
+        return self._lookup(digest)
+
+    def _lookup(self, digest):
+        row = self.db.execute(
+            "SELECT line FROM samples WHERE split=? AND digest=?",
+            (self.split, digest),
+        ).fetchone()
+        return row[0] if row else None
+
+    def get(self, item):
+        return self._lookup(fingerprint(item))
+
+    def __len__(self):
+        return self.size
+
+
+def fingerprint(item):
+    # Structured encoding keeps role and message boundaries unambiguous.
+    payload = json.dumps(item, ensure_ascii=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("ascii")).digest()
+
+
+def make_indexes(db):
+    if db is None:
+        return {}, {}
+    db.execute("PRAGMA cache_size=-2048")
+    db.execute("CREATE TABLE samples (split INTEGER, digest BLOB, line INTEGER, "
+               "PRIMARY KEY (split, digest)) WITHOUT ROWID")
+    return DiskIndex(db, 0), DiskIndex(db, 1)
+
+
+def reference_index(lines, mode, index=None):
     """Fail closed on a malformed reference so overlap cannot be understated."""
-    index = {}
+    index = {} if index is None else index
     for number, line in enumerate(lines, 1):
         try:
             item = key(json.loads(line), mode)
@@ -54,21 +105,23 @@ def reference_index(lines, mode):
     return index
 
 
-def audit(lines, mode, reference=None):
-    seen, counts, examples = {}, Counter(), []
+def audit(lines, mode, reference=None, seen=None):
+    seen = {} if seen is None else seen
+    counts, examples = Counter(), []
     total = 0
     for total, line in enumerate(lines, 1):
         try:
             item = key(json.loads(line), mode)
-            if reference is not None and item in reference:
+            original = reference.get(item) if reference is not None else None
+            if original is not None:
                 reason = "split_overlap"
-                extra = {"reference_line": reference[item]}
-            elif item not in seen:
-                seen[item] = total
-                continue
+                extra = {"reference_line": original}
             else:
+                first = seen.setdefault(item, total)
+                if first == total:
+                    continue
                 reason = "duplicate"
-                extra = {"first_line": seen[item]}
+                extra = {"first_line": first}
         except (json.JSONDecodeError, RecursionError):
             reason, extra = "invalid_json", {}
         except ValueError as exc:
@@ -88,14 +141,21 @@ if __name__ == "__main__":
     parser.add_argument("--against", metavar="TRAIN.jsonl",
                         help="Flag normalized exact matches against a training split. "
                              "Overlap takes priority over within-file duplicates.")
+    parser.add_argument("--disk-index", action="store_true",
+                        help="Use a temporary SQLite index for large inputs. "
+                             "Only digests and line numbers are stored.")
     args = parser.parse_args()
     try:
-        index = None
-        if args.against:
-            with open(args.against, encoding="utf-8-sig") as train:
-                index = reference_index(train, args.mode)
-        with open(args.file, encoding="utf-8-sig") as stream:
-            result = audit(stream, args.mode, index)
+        # SQLite uses a private temporary database for an empty filename.
+        with (closing(sqlite3.connect("")) if args.disk_index else nullcontext()) as db:
+            reference, seen = make_indexes(db)
+            if args.against:
+                with open(args.against, encoding="utf-8-sig") as train:
+                    reference_index(train, args.mode, reference)
+            with open(args.file, encoding="utf-8-sig") as stream:
+                result = audit(stream, args.mode, reference, seen)
+    except sqlite3.Error:
+        parser.error("Temporary SQLite index unavailable. Check temporary disk space.")
     except (OSError, UnicodeError):
         parser.error("Cannot read UTF-8 input")
     except ValueError as exc:
