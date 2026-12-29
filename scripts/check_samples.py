@@ -40,17 +40,35 @@ def key(row, mode):
     return tuple(result)
 
 
-def audit(lines, mode):
+def reference_index(lines, mode):
+    """Fail closed on a malformed reference so overlap cannot be understated."""
+    index = {}
+    for number, line in enumerate(lines, 1):
+        try:
+            item = key(json.loads(line), mode)
+        except (ValueError, RecursionError):
+            raise ValueError(f"Invalid reference at line {number}") from None
+        index.setdefault(item, number)
+    if not index:
+        raise ValueError("Empty reference file")
+    return index
+
+
+def audit(lines, mode, reference=None):
     seen, counts, examples = {}, Counter(), []
     total = 0
     for total, line in enumerate(lines, 1):
         try:
             item = key(json.loads(line), mode)
-            if item not in seen:
+            if reference is not None and item in reference:
+                reason = "split_overlap"
+                extra = {"reference_line": reference[item]}
+            elif item not in seen:
                 seen[item] = total
                 continue
-            reason = "duplicate"
-            extra = {"first_line": seen[item]}
+            else:
+                reason = "duplicate"
+                extra = {"first_line": seen[item]}
         except (json.JSONDecodeError, RecursionError):
             reason, extra = "invalid_json", {}
         except ValueError as exc:
@@ -67,11 +85,20 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=["pretrain", "sft"])
     parser.add_argument("file")
+    parser.add_argument("--against", metavar="TRAIN.jsonl",
+                        help="Flag normalized exact matches against a training split. "
+                             "Overlap takes priority over within-file duplicates.")
     args = parser.parse_args()
     try:
+        index = None
+        if args.against:
+            with open(args.against, encoding="utf-8-sig") as train:
+                index = reference_index(train, args.mode)
         with open(args.file, encoding="utf-8-sig") as stream:
-            result = audit(stream, args.mode)
+            result = audit(stream, args.mode, index)
     except (OSError, UnicodeError):
-        sys.exit("Cannot read UTF-8 input")
+        parser.error("Cannot read UTF-8 input")
+    except ValueError as exc:
+        parser.error(str(exc))
     print(json.dumps(result, ensure_ascii=False, indent=2))
     sys.exit(int(bool(result["issues"])))
